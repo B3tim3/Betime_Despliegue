@@ -1,0 +1,272 @@
+From f7c85cc34b2f5ca0c5d531fac47aad5b1ab5ac5e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 26 Nov 2026 15:59:42 -0500
+Subject: [PATCH] =?UTF-8?q?Guardar=20im=C3=A1genes=20en=20Cloudinary=20y?=
+ =?UTF-8?q?=20corregir=20STORAGES?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- core/almacenamiento_cloudinary.py: almacenamiento de imágenes sobre el SDK oficial de Cloudinary (API de Django).
+- settings.py: STORAGES['default'] apunta a Cloudinary; las pruebas usan disco local.
+- Corrige el 500 al mostrar imágenes en producción (faltaba la clave 'default' en STORAGES).
+- core/test_permisos.py: clasifica terminos-y-condiciones/, politica-de-datos/ y usuarios/perfil/bienestar/.
+- requirements.txt: cloudinary==1.47.0.
+
+Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01EhybF34UWHkM1cSzZUTfPm
+---
+ betime/settings.py                     | 10 +++
+ core/almacenamiento_cloudinary.py      | 98 ++++++++++++++++++++++++++
+ core/test_almacenamiento_cloudinary.py | 73 +++++++++++++++++++
+ core/test_permisos.py                  |  3 +
+ requirements.txt                       |  1 +
+ 5 files changed, 185 insertions(+)
+ create mode 100644 core/almacenamiento_cloudinary.py
+ create mode 100644 core/test_almacenamiento_cloudinary.py
+
+diff --git a/betime/settings.py b/betime/settings.py
+index 5959338..148d252 100644
+--- a/betime/settings.py
++++ b/betime/settings.py
+@@ -7,6 +7,7 @@ definen en el panel Environment.
+ """
+ 
+ import os
++import sys
+ from pathlib import Path
+ 
+ import dj_database_url
+@@ -143,7 +144,16 @@ STATIC_ROOT = BASE_DIR / "staticfiles"   # destino de collectstatic en Render
+ # WhiteNoise: comprime y sirve archivos estáticos desde Gunicorn en producción.
+ # CompressedStaticFilesStorage comprime con gzip/brotli para que el navegador
+ # los descargue más rápido.
++# Imágenes subidas: en Cloudinary (ver core/almacenamiento_cloudinary.py).
++# Las pruebas usan el disco local para no depender de la red ni de credenciales.
++_EN_PRUEBAS = len(sys.argv) > 1 and sys.argv[1] == "test"
+ STORAGES = {
++    "default": {
++        "BACKEND": (
++            "django.core.files.storage.FileSystemStorage" if _EN_PRUEBAS
++            else "core.almacenamiento_cloudinary.MediaCloudinaryStorage"
++        ),
++    },
+     "staticfiles": {
+         "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+     },
+diff --git a/core/almacenamiento_cloudinary.py b/core/almacenamiento_cloudinary.py
+new file mode 100644
+index 0000000..58ad5b4
+--- /dev/null
++++ b/core/almacenamiento_cloudinary.py
+@@ -0,0 +1,98 @@
++"""
++Almacenamiento de las imágenes subidas (publicaciones, actividades, equipo) en Cloudinary.
++
++Por qué existe: en Render el disco del servidor se borra en cada redespliegue y Django no
++sirve /media/ cuando DEBUG es False. Guardar las fotos en Cloudinary resuelve las dos cosas:
++cada foto tiene una URL pública propia y no depende del servidor.
++
++Cómo funciona: implementa la API de almacenamiento de Django (save, open, exists, delete,
++url, size, listdir). Así el código de core/services/imagenes.py y de los comandos de
++optimización y limpieza no cambia.
++
++Decisiones:
++  - El nombre del archivo se hace único con un sufijo aleatorio (get_available_name). Así
++    no hay que consultar Cloudinary antes de cada subida, y la API de administración
++    (límite de peticiones por hora en el plan gratuito) queda para lo que realmente lo necesita.
++  - Las credenciales salen de la variable de entorno CLOUDINARY_URL (la lee el SDK). Nunca
++    van en el repositorio.
++"""
++
++import os
++import urllib.request
++import uuid
++
++import cloudinary
++import cloudinary.api
++import cloudinary.uploader
++import cloudinary.utils
++from cloudinary.exceptions import NotFound
++from django.core.files.base import ContentFile
++from django.core.files.storage import Storage
++from django.utils.deconstruct import deconstructible
++
++TIPO_RECURSO = "image"
++
++
++@deconstructible
++class MediaCloudinaryStorage(Storage):
++
++    @staticmethod
++    def _public_id(name):
++        """'publicaciones/foto.webp' -> 'publicaciones/foto' (Cloudinary no guarda la extensión en el id)."""
++        return os.path.splitext(name)[0].replace("\\", "/")
++
++    @staticmethod
++    def _formato(name):
++        return os.path.splitext(name)[1].lstrip(".").lower()
++
++    def get_available_name(self, name, max_length=None):
++        stem, ext = os.path.splitext(name)
++        return f"{stem}_{uuid.uuid4().hex[:8]}{ext}"
++
++    def _save(self, name, content):
++        content.seek(0)
++        cloudinary.uploader.upload(
++            content,
++            public_id=self._public_id(name),
++            resource_type=TIPO_RECURSO,
++            overwrite=False,
++            unique_filename=False,
++            use_filename=False,
++        )
++        return name
++
++    def _open(self, name, mode="rb"):
++        with urllib.request.urlopen(self.url(name), timeout=15) as respuesta:
++            return ContentFile(respuesta.read(), name=name)
++
++    def delete(self, name):
++        cloudinary.uploader.destroy(self._public_id(name), resource_type=TIPO_RECURSO, invalidate=True)
++
++    def exists(self, name):
++        try:
++            cloudinary.api.resource(self._public_id(name), resource_type=TIPO_RECURSO)
++            return True
++        except NotFound:
++            return False
++
++    def size(self, name):
++        return cloudinary.api.resource(self._public_id(name), resource_type=TIPO_RECURSO)["bytes"]
++
++    def url(self, name):
++        url, _ = cloudinary.utils.cloudinary_url(
++            self._public_id(name),
++            resource_type=TIPO_RECURSO,
++            secure=True,
++            format=self._formato(name) or None,
++        )
++        return url
++
++    def listdir(self, path):
++        """Solo devuelve archivos (Cloudinary no tiene carpetas reales en este uso)."""
++        prefijo = (path.rstrip("/") + "/") if path else ""
++        resultado = cloudinary.api.resources(type="upload", resource_type=TIPO_RECURSO, prefix=prefijo, max_results=500)
++        nombres = []
++        for recurso in resultado.get("resources", []):
++            base = recurso["public_id"][len(prefijo):]
++            nombres.append(f"{base}.{recurso['format']}")
++        return [], nombres
+diff --git a/core/test_almacenamiento_cloudinary.py b/core/test_almacenamiento_cloudinary.py
+new file mode 100644
+index 0000000..7914505
+--- /dev/null
++++ b/core/test_almacenamiento_cloudinary.py
+@@ -0,0 +1,73 @@
++"""
++Pruebas del almacenamiento en Cloudinary, con el SDK simulado (sin red ni credenciales).
++
++Verifican que la clase cumple la API de almacenamiento de Django: el nombre único,
++los identificadores sin extensión, la URL con formato, y que una foto inexistente no rompe.
++"""
++
++from unittest import mock
++
++from cloudinary.exceptions import NotFound
++from django.core.files.base import ContentFile
++from django.test import SimpleTestCase
++
++from core.almacenamiento_cloudinary import MediaCloudinaryStorage
++
++
++class AlmacenamientoCloudinaryTests(SimpleTestCase):
++
++    def setUp(self):
++        self.storage = MediaCloudinaryStorage()
++
++    def test_nombre_disponible_conserva_carpeta_y_extension_y_es_unico(self):
++        a = self.storage.get_available_name("publicaciones/foto.webp")
++        b = self.storage.get_available_name("publicaciones/foto.webp")
++        self.assertTrue(a.startswith("publicaciones/foto_") and a.endswith(".webp"))
++        self.assertNotEqual(a, b)
++
++    def test_guardar_sube_a_cloudinary_sin_sobrescribir(self):
++        with mock.patch("cloudinary.uploader.upload") as subir:
++            nombre = self.storage.save("publicaciones/foto.webp", ContentFile(b"datos"))
++        self.assertTrue(nombre.startswith("publicaciones/foto_"))
++        args, kwargs = subir.call_args
++        self.assertEqual(kwargs["resource_type"], "image")
++        self.assertFalse(kwargs["overwrite"])
++        self.assertTrue(kwargs["public_id"].startswith("publicaciones/foto_"))
++        self.assertFalse(kwargs["public_id"].endswith(".webp"))
++
++    def test_url_usa_el_identificador_sin_extension_y_conserva_el_formato(self):
++        with mock.patch("cloudinary.utils.cloudinary_url", return_value=("https://res.example/x.webp", {})) as url:
++            resultado = self.storage.url("publicaciones/foto_ab12cd34.webp")
++        self.assertEqual(resultado, "https://res.example/x.webp")
++        _, kwargs = url.call_args
++        self.assertEqual(kwargs["format"], "webp")
++        self.assertTrue(kwargs["secure"])
++
++    def test_exists_es_falso_si_cloudinary_no_tiene_la_imagen(self):
++        with mock.patch("cloudinary.api.resource", side_effect=NotFound("no")):
++            self.assertFalse(self.storage.exists("publicaciones/no_existe.webp"))
++
++    def test_exists_es_verdadero_si_la_imagen_existe(self):
++        with mock.patch("cloudinary.api.resource", return_value={"public_id": "x"}):
++            self.assertTrue(self.storage.exists("publicaciones/si.webp"))
++
++    def test_borrar_usa_el_identificador_sin_extension(self):
++        with mock.patch("cloudinary.uploader.destroy") as borrar:
++            self.storage.delete("publicaciones/foto.webp")
++        args, kwargs = borrar.call_args
++        self.assertEqual(args[0], "publicaciones/foto")
++        self.assertEqual(kwargs["resource_type"], "image")
++
++    def test_tamano_viene_de_cloudinary(self):
++        with mock.patch("cloudinary.api.resource", return_value={"bytes": 1234}):
++            self.assertEqual(self.storage.size("publicaciones/foto.webp"), 1234)
++
++    def test_listdir_devuelve_archivos_con_extension(self):
++        respuesta = {"resources": [
++            {"public_id": "publicaciones/foto_ab12cd34", "format": "webp"},
++            {"public_id": "publicaciones/otra_ff00ee11", "format": "jpg"},
++        ]}
++        with mock.patch("cloudinary.api.resources", return_value=respuesta):
++            carpetas, archivos = self.storage.listdir("publicaciones")
++        self.assertEqual(carpetas, [])
++        self.assertEqual(archivos, ["foto_ab12cd34.webp", "otra_ff00ee11.jpg"])
+diff --git a/core/test_permisos.py b/core/test_permisos.py
+index 8cb66cc..1dd4ef9 100644
+--- a/core/test_permisos.py
++++ b/core/test_permisos.py
+@@ -62,6 +62,8 @@ NIVELES = {
+     "usuarios/recuperar-contrasena/confirmar/<uidb64>/<token>/": PUBLICA,
+     "usuarios/recuperar-contrasena/completado/": PUBLICA,
+     "publicaciones/": PUBLICA,
++    "terminos-y-condiciones/": PUBLICA,
++    "politica-de-datos/": PUBLICA,
+     "publicaciones/<int:publicacion_id>/": PUBLICA,
+     "actividades/": PUBLICA,
+     "actividades/<int:actividad_id>/": PUBLICA,
+@@ -80,6 +82,7 @@ NIVELES = {
+     "notificaciones/<int:notificacion_id>/leida/": LOGUEADO,
+     # --- solo aprendices ---
+     "usuarios/perfil/": APRENDIZ,
++    "usuarios/perfil/bienestar/": PERSONAL,
+     "usuarios/dashboard/aprendiz/": APRENDIZ,
+     "actividades/<int:actividad_id>/inscribirse/": APRENDIZ,
+     "actividades/mis-inscripciones/<int:inscripcion_id>/cancelar/": APRENDIZ,
+diff --git a/requirements.txt b/requirements.txt
+index ca5442a..47c9fdc 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -22,3 +22,4 @@ typing_extensions==4.16.0
+ tzdata==2026.3
+ gunicorn==27.0.1
+ whitenoise==6.9.0
++cloudinary==1.47.0
+-- 
+2.43.0
+

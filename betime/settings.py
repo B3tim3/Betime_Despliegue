@@ -7,6 +7,7 @@ definen en el panel Environment.
 """
 
 import os
+import sys
 from pathlib import Path
 
 import dj_database_url
@@ -143,11 +144,20 @@ STATIC_ROOT = BASE_DIR / "staticfiles"   # destino de collectstatic en Render
 # WhiteNoise: comprime y sirve archivos estáticos desde Gunicorn en producción.
 # CompressedStaticFilesStorage comprime con gzip/brotli para que el navegador
 # los descargue más rápido.
+# Imágenes subidas: en Cloudinary (ver core/almacenamiento_cloudinary.py).
+# Las pruebas usan el disco local para no depender de la red ni de credenciales.
+_EN_PRUEBAS = len(sys.argv) > 1 and sys.argv[1] == "test"
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+    "default": {
+        "BACKEND": (
+            "django.core.files.storage.FileSystemStorage" if _EN_PRUEBAS
+            else "core.almacenamiento_cloudinary.MediaCloudinaryStorage"
+        ),
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
 }
-# coreccion imagenes?
 
 MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / "media"

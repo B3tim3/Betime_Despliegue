@@ -1,0 +1,13 @@
+Cambios de Be Time: almacenamiento de imágenes en Cloudinary y corrección de STORAGES
+
+Contenido:
+- archivos/: versión final de cada archivo modificado, con su ruta dentro del proyecto.
+- cambios_cloudinary.patch: el mismo cambio en formato de parche de Git.
+
+Para aplicarlo sobre el repositorio (rama respaldo-betime, después de c221434):
+    git am cambios_cloudinary.patch
+Si tu copia tiene un cambio manual en betime/settings.py, usa en su lugar los archivos de archivos/ y revisa el bloque STORAGES a mano.
+
+Después de aplicar:
+1. Crear la variable CLOUDINARY_URL en Render (valor secreto, no va al repositorio).
+2. Ejecutar: python manage.py test core.test_almacenamiento_cloudinary core.test_permisos

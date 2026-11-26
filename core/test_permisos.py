@@ -62,6 +62,8 @@ NIVELES = {
     "usuarios/recuperar-contrasena/confirmar/<uidb64>/<token>/": PUBLICA,
     "usuarios/recuperar-contrasena/completado/": PUBLICA,
     "publicaciones/": PUBLICA,
+    "terminos-y-condiciones/": PUBLICA,
+    "politica-de-datos/": PUBLICA,
     "publicaciones/<int:publicacion_id>/": PUBLICA,
     "actividades/": PUBLICA,
     "actividades/<int:actividad_id>/": PUBLICA,
@@ -80,6 +82,7 @@ NIVELES = {
     "notificaciones/<int:notificacion_id>/leida/": LOGUEADO,
     # --- solo aprendices ---
     "usuarios/perfil/": APRENDIZ,
+    "usuarios/perfil/bienestar/": PERSONAL,
     "usuarios/dashboard/aprendiz/": APRENDIZ,
     "actividades/<int:actividad_id>/inscribirse/": APRENDIZ,
     "actividades/mis-inscripciones/<int:inscripcion_id>/cancelar/": APRENDIZ,
