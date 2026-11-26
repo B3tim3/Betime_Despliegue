@@ -144,10 +144,10 @@ STATIC_ROOT = BASE_DIR / "staticfiles"   # destino de collectstatic en Render
 # CompressedStaticFilesStorage comprime con gzip/brotli para que el navegador
 # los descargue más rápido.
 STORAGES = {
-    "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
-    },
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
 }
+# coreccion imagenes?
 
 MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / "media"
